@@ -129,6 +129,129 @@ function initEventListeners() {
 }
 
 /**
+ * Heurística local de detecção da linha de cabeçalho (espelha HeaderDetectorService / RF-02 / RN-03).
+ * Usada como contingência caso o endpoint /api/inspect/headers/direct esteja indisponível.
+ */
+function detectHeaderRowLocal(rawValues) {
+  const sampleRows = rawValues.slice(0, 15);
+  const isNonEmpty = (v) => v !== null && v !== undefined && String(v).trim().length > 0;
+  const isTextual = (v) => {
+    if (!isNonEmpty(v) || typeof v === "number") return false;
+    const s = String(v).trim().replace(",", ".");
+    return isNaN(Number(s));
+  };
+
+  let maxCols = 0;
+  for (const r of sampleRows) {
+    for (let i = r.length - 1; i >= 0; i--) {
+      if (isNonEmpty(r[i])) {
+        maxCols = Math.max(maxCols, i + 1);
+        break;
+      }
+    }
+  }
+
+  if (maxCols === 0) {
+    return {
+      header_row_index: 0,
+      data_start_row_index: 1,
+      clean_columns: [],
+      confidence_score: 0
+    };
+  }
+
+  let bestScore = -1;
+  let bestIndex = 0;
+
+  for (let i = 0; i < sampleRows.length; i++) {
+    const row = sampleRows[i].slice(0, maxCols);
+    const nextRow = i + 1 < sampleRows.length ? sampleRows[i + 1].slice(0, maxCols) : null;
+    const nonEmpty = row.filter(isNonEmpty);
+    const k = nonEmpty.length;
+
+    let score = 0;
+    if (k === 0) {
+      score = 0;
+    } else if (k === 1 && maxCols > 2) {
+      score = 0.15;
+    } else {
+      const density = Math.min(1.0, k / maxCols);
+      const textualRatio = nonEmpty.filter(isTextual).length / k;
+      const labels = nonEmpty.map((c) => String(c).trim().toLowerCase());
+      const uniqueness = new Set(labels).size / k;
+      const avgLen = labels.reduce((acc, s) => acc + s.length, 0) / k;
+      const lenPenalty = avgLen > 80 ? 0.2 : avgLen > 45 ? 0.5 : 1.0;
+
+      let continuity = 0;
+      if (nextRow) {
+        const nextNonEmpty = nextRow.filter(isNonEmpty);
+        if (nextNonEmpty.length >= 2) {
+          continuity = Math.min(1.0, nextNonEmpty.length / maxCols);
+          if (nextNonEmpty.some((c) => typeof c === "number")) {
+            continuity = Math.min(1.0, continuity + 0.15);
+          }
+        }
+      }
+
+      score = 0.35 * density + 0.25 * textualRatio + 0.2 * uniqueness * lenPenalty + 0.2 * continuity;
+    }
+
+    if (score > bestScore) {
+      bestScore = score;
+      bestIndex = i;
+    }
+  }
+
+  const headerRowIndex = bestScore < 0.7 ? 0 : bestIndex;
+  const selected = sampleRows[headerRowIndex].slice(0, maxCols);
+  const seen = {};
+  const cleanColumns = selected.map((val, idx) => {
+    const raw = isNonEmpty(val) ? String(val).trim() : "";
+    let name = raw || `coluna_${idx + 1}`;
+    if (seen[name]) {
+      seen[name] += 1;
+      name = `${name}_${seen[name]}`;
+    } else {
+      seen[name] = 1;
+    }
+    return name;
+  });
+
+  return {
+    header_row_index: headerRowIndex,
+    data_start_row_index: headerRowIndex + 1,
+    clean_columns: cleanColumns,
+    confidence_score: bestScore
+  };
+}
+
+/**
+ * Detecta automaticamente a linha real de cabeçalho via backend FastAPI (/api/inspect/headers/direct)
+ * descartando títulos, metadados e linhas em branco acima da tabela (RF-02 / RN-03).
+ */
+async function detectHeaderSmart(rawValues, sheetName) {
+  try {
+    const res = await fetch(`${API_BASE}/inspect/headers/direct`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        rows: rawValues.slice(0, 15),
+        sheet_name: sheetName || "Excel"
+      })
+    });
+    if (res.ok) {
+      const data = await res.json();
+      if (data && Array.isArray(data.clean_columns) && data.clean_columns.length > 0) {
+        return data;
+      }
+    }
+  } catch (err) {
+    console.warn("Endpoint /inspect/headers/direct indisponível, usando heurística local:", err);
+  }
+  return detectHeaderRowLocal(rawValues);
+}
+
+/**
  * Lê os dados da planilha ativa via Office JavaScript API
  */
 async function inspectExcelSelection() {
@@ -137,39 +260,58 @@ async function inspectExcelSelection() {
   if (isExcelHost) {
     try {
       showLoading("Inspecionando células...", "Lendo grade via Office.js API...");
+      let rawValues = null;
+      let rangeAddress = "";
+      let sheetName = "Excel";
+
       await Excel.run(async (context) => {
-        let range;
-        if (mode === "selection") {
-          range = context.workbook.getSelectedRange();
-        } else {
-          const sheet = context.workbook.worksheets.getActiveWorksheet();
-          range = sheet.getUsedRange();
-        }
+        const sheet = context.workbook.worksheets.getActiveWorksheet();
+        sheet.load("name");
+        const range = mode === "selection"
+          ? context.workbook.getSelectedRange()
+          : sheet.getUsedRange();
 
         range.load(["values", "rowCount", "columnCount", "address"]);
         await context.sync();
 
-        const rawValues = range.values;
-        if (!rawValues || rawValues.length < 2) {
-          alert("Selecione pelo menos 2 linhas (1 de cabeçalho + linhas de dados) no Excel.");
-          hideLoading();
-          return;
-        }
-
-        const headers = rawValues[0].map((h, i) => (h ? String(h).trim() : `Coluna_${i + 1}`));
-        const rows = rawValues.slice(1);
-
-        currentTableData = {
-          headers: headers,
-          rows: rows,
-          address: range.address,
-          rowCount: rows.length,
-          colCount: headers.length
-        };
-
-        renderInspectionBox();
-        hideLoading();
+        rawValues = range.values;
+        rangeAddress = range.address;
+        sheetName = sheet.name || "Excel";
       });
+
+      if (!rawValues || rawValues.length < 2) {
+        alert("Selecione pelo menos 2 linhas (1 de cabeçalho + linhas de dados) no Excel.");
+        hideLoading();
+        return;
+      }
+
+      updateLoadingStep("Detectando linha real de cabeçalho (descartando títulos e preâmbulos)...");
+      const detection = await detectHeaderSmart(rawValues, sheetName);
+      const headers = detection.clean_columns;
+      const dataStartIdx = detection.data_start_row_index;
+
+      const rows = rawValues
+        .slice(dataStartIdx)
+        .map((r) => r.slice(0, headers.length))
+        .filter((r) => r.some((cell) => cell !== null && cell !== undefined && String(cell).trim() !== ""));
+
+      if (!headers.length || rows.length === 0) {
+        alert("Não foram encontradas linhas de dados válidas após o cabeçalho identificado.");
+        hideLoading();
+        return;
+      }
+
+      currentTableData = {
+        headers: headers,
+        rows: rows,
+        address: rangeAddress,
+        rowCount: rows.length,
+        colCount: headers.length,
+        headerRowIndex: detection.header_row_index
+      };
+
+      renderInspectionBox();
+      hideLoading();
     } catch (err) {
       hideLoading();
       console.error("Erro ao ler do Excel:", err);

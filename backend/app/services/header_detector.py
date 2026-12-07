@@ -186,22 +186,23 @@ class HeaderDetectorService:
 
         return round(min(1.0, max(0.0, raw_score)), 4)
 
-    def detect_header(
+    def detect_header_from_rows(
         self,
-        file_path: Path,
-        sheet_name: str | None = None,
+        sample_rows: list[list[Any]],
+        sheet_name: str = "Excel",
+        all_sheets: list[str] | None = None,
         max_rows: int = MAX_INSPECTION_ROWS,
     ) -> HeaderDetectionResult:
         """
-        Executa a varredura heurística nas primeiras `max_rows` da planilha,
-        selecionando a linha com maior probabilidade de ser o cabeçalho.
+        Executa a varredura heurística em uma matriz de linhas já carregada em memória
+        (usada tanto para arquivos .xlsx/.xls quanto para dados lidos diretamente via Office.js).
         Aplica a regra de negócio RN-03 em caso de confiança < 70%.
         """
-        sample_rows, target_sheet, all_sheets = self.read_sample_rows(
-            file_path, sheet_name=sheet_name, max_rows=max_rows
-        )
+        target_sheet = sheet_name or "Excel"
+        sheets_list = all_sheets if all_sheets is not None else [target_sheet]
+        inspected = sample_rows[:max_rows]
 
-        if not sample_rows:
+        if not inspected:
             return HeaderDetectionResult(
                 header_row_index=0,
                 data_start_row_index=1,
@@ -211,13 +212,13 @@ class HeaderDetectorService:
                 is_fallback=True,
                 inspected_rows_count=0,
                 sheet_name=target_sheet,
-                available_sheets=all_sheets,
+                available_sheets=sheets_list,
                 warning_message="A planilha está vazia. Nenhuma linha encontrada.",
             )
 
         # Encontra a largura máxima de colunas preenchidas nas linhas iniciais
         max_cols = 0
-        for r in sample_rows:
+        for r in inspected:
             non_empty_indices = [idx for idx, val in enumerate(r) if self._is_valid_header_cell(val)]
             if non_empty_indices:
                 max_cols = max(max_cols, max(non_empty_indices) + 1)
@@ -230,15 +231,15 @@ class HeaderDetectorService:
                 clean_columns=[],
                 confidence_score=0.0,
                 is_fallback=True,
-                inspected_rows_count=len(sample_rows),
+                inspected_rows_count=len(inspected),
                 sheet_name=target_sheet,
-                available_sheets=all_sheets,
+                available_sheets=sheets_list,
                 warning_message="Nenhum dado legível encontrado nas primeiras linhas inspecionadas.",
             )
 
         scores: list[float] = []
-        for i, row in enumerate(sample_rows):
-            next_row = sample_rows[i + 1] if (i + 1) < len(sample_rows) else None
+        for i, row in enumerate(inspected):
+            next_row = inspected[i + 1] if (i + 1) < len(inspected) else None
             score = self.calculate_row_score(row[:max_cols], next_row[:max_cols] if next_row else None, max_cols)
             scores.append(score)
 
@@ -263,7 +264,7 @@ class HeaderDetectorService:
             confidence = best_score
 
         # Extração e normalização dos nomes de coluna
-        selected_row = sample_rows[header_row_index][:max_cols]
+        selected_row = inspected[header_row_index][:max_cols]
         raw_columns: list[str] = []
         clean_columns: list[str] = []
 
@@ -290,10 +291,31 @@ class HeaderDetectorService:
             clean_columns=clean_columns,
             confidence_score=confidence,
             is_fallback=is_fallback,
-            inspected_rows_count=len(sample_rows),
+            inspected_rows_count=len(inspected),
             sheet_name=target_sheet,
-            available_sheets=all_sheets,
+            available_sheets=sheets_list,
             warning_message=warning,
+        )
+
+    def detect_header(
+        self,
+        file_path: Path,
+        sheet_name: str | None = None,
+        max_rows: int = MAX_INSPECTION_ROWS,
+    ) -> HeaderDetectionResult:
+        """
+        Executa a varredura heurística nas primeiras `max_rows` da planilha,
+        selecionando a linha com maior probabilidade de ser o cabeçalho.
+        Aplica a regra de negócio RN-03 em caso de confiança < 70%.
+        """
+        sample_rows, target_sheet, all_sheets = self.read_sample_rows(
+            file_path, sheet_name=sheet_name, max_rows=max_rows
+        )
+        return self.detect_header_from_rows(
+            sample_rows=sample_rows,
+            sheet_name=target_sheet,
+            all_sheets=all_sheets,
+            max_rows=max_rows,
         )
 
     def get_available_sheets(self, file_path: Path) -> list[str]:

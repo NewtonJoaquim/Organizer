@@ -87,3 +87,40 @@ def test_process_direct_empty_headers_validation():
     }
     response = client.post("/api/process/direct", json=payload)
     assert response.status_code == 400
+
+
+def test_inspect_headers_direct_discards_preambles_and_finds_sizes():
+    """Valida que o endpoint direto usado pelo Excel Add-in descarta preâmbulos e encontra PP..XXG."""
+    payload = {
+        "sheet_name": "ALFA",
+        "rows": [
+            ["", "CAMISAS DE LANÇAMENTO", "", "", "", "", "", "", "", ""],
+            ["", "SEDE: Natal", "", "", "", "", "", "", "", ""],
+            ["", "SÉRIE: 2ª Série", "", "", "", "", "", "", "", ""],
+            ["", "TURMA: Alfa", "", "", "", "", "", "", "", ""],
+            ["", "", "", "", "", "", "", "", "", ""],
+            ["QT", "NOME DO ALUNO", "NOME DA CAMISA", "PP", "P", "M", "G", "GG", "XG", "XXG"],
+            [1, "Ana Julia da Silva", "Júlia", "", "X", "", "", "", "", ""],
+            [2, "Ana Luiza Silva Rocha de Macêdo", "Rocha", "", "", "X", "", "", "", ""],
+        ],
+    }
+
+    response = client.post("/api/inspect/headers/direct", json=payload)
+    assert response.status_code == 200
+
+    data = response.json()
+    assert data["header_row_index"] == 5
+    assert data["data_start_row_index"] == 6
+    assert data["is_fallback"] is False
+    assert data["clean_columns"] == [
+        "QT",
+        "NOME DO ALUNO",
+        "NOME DA CAMISA",
+        "PP",
+        "P",
+        "M",
+        "G",
+        "GG",
+        "XG",
+        "XXG",
+    ]

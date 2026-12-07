@@ -1,5 +1,6 @@
 from fastapi import APIRouter, status
 from app.schemas.header import (
+    DirectInspectHeadersRequest,
     HeaderDetectionResult,
     InspectHeadersRequest,
     WorkbookInspectionRequest,
@@ -26,6 +27,23 @@ router = APIRouter(prefix="/inspect", tags=["Inspeção e Heurística de Cabeça
 async def inspect_headers(request: InspectHeadersRequest) -> HeaderDetectionResult:
     file_path = file_service.get_file_path(request.file_id)
     return header_detector.detect_header(file_path, sheet_name=request.sheet_name)
+
+
+@router.post(
+    "/headers/direct",
+    response_model=HeaderDetectionResult,
+    status_code=status.HTTP_200_OK,
+    summary="Identificação heurística direta de cabeçalhos para Excel Add-in (RF-02 / RF-10)",
+    description=(
+        "Inspeciona diretamente uma matriz de células (até 15 linhas iniciais) lidas via Office.js, "
+        "descartando títulos, preâmbulos e linhas em branco para localizar a linha real de cabeçalho."
+    ),
+)
+async def inspect_headers_direct(request: DirectInspectHeadersRequest) -> HeaderDetectionResult:
+    return header_detector.detect_header_from_rows(
+        sample_rows=request.rows,
+        sheet_name=request.sheet_name or "Excel",
+    )
 
 
 @router.post(
