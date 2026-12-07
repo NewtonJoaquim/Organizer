@@ -1,3 +1,4 @@
+from typing import Any
 from pydantic import BaseModel, Field
 
 
@@ -47,6 +48,17 @@ class HeaderDetectionResult(BaseModel):
 class InspectHeadersRequest(BaseModel):
     file_id: str = Field(..., description="UUID do arquivo previamente armazenado temporariamente")
     sheet_name: str | None = Field(default=None, description="Nome opcional da aba. Se omitido, usa a ativa/primeira.")
+
+
+class DirectInspectHeadersRequest(BaseModel):
+    rows: list[list[Any]] = Field(
+        ...,
+        description="Matriz com as primeiras linhas lidas diretamente do Excel via Office.js (até 15 linhas).",
+    )
+    sheet_name: str | None = Field(
+        default="Excel",
+        description="Nome opcional da aba ativa no Excel.",
+    )
 
 
 class WorkbookInspectionRequest(BaseModel):
