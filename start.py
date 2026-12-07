@@ -20,6 +20,11 @@ import subprocess
 import threading
 from pathlib import Path
 
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+if hasattr(sys.stderr, "reconfigure"):
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+
 ROOT_DIR = Path(__file__).resolve().parent
 BACKEND_DIR = ROOT_DIR / "backend"
 FRONTEND_DIR = ROOT_DIR / "frontend"
@@ -169,6 +174,11 @@ def run_native():
     signal.signal(signal.SIGINT, signal_handler)
     signal.signal(signal.SIGTERM, signal_handler)
 
+    child_env = os.environ.copy()
+    child_env["PYTHONIOENCODING"] = "utf-8"
+    child_env["PYTHONUTF8"] = "1"
+    child_env["PYTHONUNBUFFERED"] = "1"
+
     # 1. Inicia o Backend FastAPI (Porta 8000)
     print("⏳ [1/3] Inicializando Backend FastAPI (porta 8000)...")
     backend_cmd = [
@@ -185,9 +195,12 @@ def run_native():
     proc_backend = subprocess.Popen(
         backend_cmd,
         cwd=str(BACKEND_DIR),
+        env=child_env,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         bufsize=1,
     )
     CHILD_PROCESSES.append(proc_backend)
@@ -202,9 +215,12 @@ def run_native():
     proc_frontend = subprocess.Popen(
         frontend_cmd,
         cwd=str(FRONTEND_DIR),
+        env=child_env,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         bufsize=1,
         shell=IS_WINDOWS,
     )
@@ -216,13 +232,16 @@ def run_native():
 
     # 3. Inicia o Suplemento Microsoft Excel Add-in (Porta 3000)
     print("⏳ [3/3] Inicializando Servidor do Suplemento Excel (porta 3000)...")
-    addin_cmd = [python_exe, "serve.py"]
+    addin_cmd = [python_exe, "-u", "serve.py"]
     proc_addin = subprocess.Popen(
         addin_cmd,
         cwd=str(ADDIN_DIR),
+        env=child_env,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         bufsize=1,
     )
     CHILD_PROCESSES.append(proc_addin)
@@ -237,9 +256,18 @@ def run_native():
     f_ok = wait_for_port(5173, timeout=10)
     a_ok = wait_for_port(3000, timeout=10)
 
+    addin_has_ssl = (ADDIN_DIR / "localhost.crt").exists() and (ADDIN_DIR / "localhost.key").exists()
+    addin_proto = "https" if addin_has_ssl else "http"
+
     # Dashboard de Acesso
     print("\n" + "=" * 75)
-    print("🎉 TODOS OS SERVIÇOS DO ORGANIZER APP ESTÃO EM EXECUÇÃO!")
+    if b_ok and f_ok and a_ok:
+        print("🎉 TODOS OS SERVIÇOS DO ORGANIZER APP ESTÃO EM EXECUÇÃO!")
+    else:
+        print("⚠️  ALGUNS SERVIÇOS NÃO RESPONDERAM NA PORTA ESPERADA:")
+        print(f"   • Backend (8000):     {'OK' if b_ok else 'FALHOU'}")
+        print(f"   • Frontend (5173):    {'OK' if f_ok else 'FALHOU'}")
+        print(f"   • Excel Add-in (3000):{'OK' if a_ok else 'FALHOU'}")
     print("=" * 75)
     print("🌐 1. Aplicação Web Principal (Frontend):")
     print("   👉 http://localhost:5173")
@@ -248,9 +276,10 @@ def run_native():
     print("   👉 ReDoc:      http://localhost:8000/api/redoc")
     print("   👉 Health:     http://localhost:8000/api/health")
     print("\n📊 3. Suplemento Microsoft Excel Add-in:")
-    print("   👉 Taskpane Web / Emulador:  https://localhost:3000/src/taskpane.html")
-    print("   👉 Manifesto XML:            https://localhost:3000/manifest.xml")
-    print("   👉 Fallback HTTP:            http://localhost:3000/src/taskpane.html")
+    print(f"   👉 Taskpane Web / Emulador:  {addin_proto}://localhost:3000/src/taskpane.html")
+    print(f"   👉 Manifesto XML:            {addin_proto}://localhost:3000/manifest.xml")
+    if not addin_has_ssl:
+        print("   ℹ️  Modo HTTP ativo (para Excel Web/Desktop, gere localhost.crt/.key para HTTPS).")
     print("=" * 75)
     print("🛑 Pressione Ctrl+C a qualquer momento para encerrar todos os serviços.\n")
 

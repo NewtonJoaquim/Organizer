@@ -18,8 +18,6 @@
 
   <AppDomains>
     <AppDomain>https://localhost:3000</AppDomain>
-    <AppDomain>http://localhost:8000</AppDomain>
-    <AppDomain>http://127.0.0.1:8000</AppDomain>
   </AppDomains>
 
   <!-- Aplicativo Host: Microsoft Excel (Workbook) -->

@@ -56,3 +56,7 @@ backend/.env
 # Organizer uploads / temp data
 backend/storage/temp/*
 !backend/storage/temp/.gitkeep
+
+# Local HTTPS dev certificates (Excel Add-in)
+excel-addin/localhost.crt
+excel-addin/localhost.key
